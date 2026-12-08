@@ -37,6 +37,7 @@ deployer: public(immutable(address))
 telg: public(address)
 nextBatchId: public(uint256)
 batches: HashMap[uint256, Batch]
+digests: HashMap[uint256, DynArray[bytes32, MAX_ITEMS]]
 encCids: HashMap[uint256, DynArray[EncCid, MAX_ITEMS]]
 access: HashMap[uint256, AccessReq]
 reenc: HashMap[uint256, DynArray[EncCid, MAX_ITEMS]]
@@ -46,6 +47,9 @@ event BatchCreated:
     dataOwner: indexed(address)
     dataId: bytes32
     keyEpoch: uint32
+event DigestsAdded:
+    batchId: indexed(uint256)
+    count: uint256
 event EncCidAdded:
     batchId: indexed(uint256)
     index: uint256
@@ -92,6 +96,19 @@ def createBatch(dataId: bytes32, n: uint16, t: uint16, fileType: uint8) -> uint2
                               dataId=dataId, keyEpoch=epoch, fileType=fileType)
     log BatchCreated(bid, msg.sender, dataId, epoch)
     return bid
+
+
+@external
+def addDigests(batchId: uint256, values: DynArray[bytes32, MAX_ITEMS]):
+    batch: Batch = self.batches[batchId]
+    assert batch.owner == msg.sender, "DV: not batch owner"
+    assert len(values) == convert(batch.n, uint256), "DV: digest count"
+    assert len(self.digests[batchId]) == 0, "DV: digests already set"
+    for i: uint256 in range(MAX_ITEMS):
+        if i >= len(values):
+            break
+        self.digests[batchId].append(values[i])
+    log DigestsAdded(batchId=batchId, count=len(values))
 
 
 @external
@@ -147,6 +164,13 @@ def storeRequesterCids(reqId: uint256, c1x: DynArray[uint256, MAX_ITEMS], c1y: D
 @external
 def getBatch(batchId: uint256) -> Batch:
     return self.batches[batchId]
+
+
+@view
+@external
+def getDigests(batchId: uint256) -> DynArray[bytes32, MAX_ITEMS]:
+    assert self.batches[batchId].owner != empty(address), "DV: no batch"
+    return self.digests[batchId]
 
 
 @view
