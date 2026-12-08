@@ -13,6 +13,7 @@ Mục tiêu cấu hình theo kế hoạch nhóm:
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -37,13 +38,23 @@ def check_ffmpeg() -> str:
     return executable
 
 
+def _check_ffprobe(ffmpeg_path: str) -> str:
+    executable = shutil.which("ffprobe")
+    if executable is not None:
+        return executable
+
+    sibling = Path(ffmpeg_path).with_name(
+        "ffprobe.exe" if ffmpeg_path.lower().endswith(".exe") else "ffprobe"
+    )
+    if not sibling.is_file():
+        raise FFmpegError("Không tìm thấy ffprobe đi kèm FFmpeg.")
+    return str(sibling)
+
+
 def get_video_duration(input_path: str | Path) -> float:
     """Đọc thời lượng video bằng ffprobe đi kèm FFmpeg."""
     ffmpeg_path = check_ffmpeg()
-    ffprobe = str(Path(ffmpeg_path).with_name("ffprobe.exe" if ffmpeg_path.lower().endswith(".exe") else "ffprobe"))
-
-    if shutil.which("ffprobe") is None and not Path(ffprobe).exists():
-        raise FFmpegError("Không tìm thấy ffprobe đi kèm FFmpeg.")
+    ffprobe = _check_ffprobe(ffmpeg_path)
 
     source = Path(input_path)
     if not source.is_file():
@@ -64,6 +75,46 @@ def get_video_duration(input_path: str | Path) -> float:
         return float(result.stdout.strip())
     except ValueError as exc:
         raise FFmpegError("FFprobe trả về thời lượng video không hợp lệ.") from exc
+
+
+def verify_clip_output(output_path: str | Path, max_duration: float) -> None:
+    """Xác nhận clip đầu ra đọc được, dùng H.264 và không vượt thời lượng yêu cầu."""
+    output = Path(output_path)
+    if not output.is_file() or output.stat().st_size == 0:
+        raise FFmpegError("FFmpeg không tạo được file đầu ra hợp lệ.")
+
+    ffprobe = _check_ffprobe(check_ffmpeg())
+    command = [
+        ffprobe,
+        "-v", "error",
+        "-show_entries", "format=duration:stream=codec_type,codec_name",
+        "-of", "json",
+        str(output),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise FFmpegError(result.stderr.strip() or "FFprobe không đọc được clip đầu ra.")
+
+    try:
+        metadata = json.loads(result.stdout)
+        duration = float(metadata["format"]["duration"])
+        video_streams = [
+            stream for stream in metadata["streams"]
+            if stream.get("codec_type") == "video"
+        ]
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise FFmpegError("FFprobe trả về metadata clip đầu ra không hợp lệ.") from exc
+
+    if not video_streams:
+        raise FFmpegError("Clip đầu ra không có luồng video.")
+    if any(stream.get("codec_name") != "h264" for stream in video_streams):
+        codecs = ", ".join(str(stream.get("codec_name")) for stream in video_streams)
+        raise FFmpegError(f"Clip đầu ra không dùng H.264 (codec nhận được: {codecs}).")
+    if duration <= 0 or duration > max_duration:
+        raise FFmpegError(
+            f"Thời lượng clip đầu ra không hợp lệ: {duration:.3f}s "
+            f"(tối đa {max_duration:.3f}s)."
+        )
 
 
 def cut_and_compress_clip(
@@ -128,8 +179,7 @@ def cut_and_compress_clip(
     if result.returncode != 0:
         raise FFmpegError(result.stderr.strip() or "FFmpeg xử lý video thất bại.")
 
-    if not destination.is_file() or destination.stat().st_size == 0:
-        raise FFmpegError("FFmpeg không tạo được file đầu ra hợp lệ.")
+    verify_clip_output(destination, actual_duration)
 
     return destination
 

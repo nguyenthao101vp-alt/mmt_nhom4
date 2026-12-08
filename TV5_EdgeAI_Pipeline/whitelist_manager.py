@@ -44,6 +44,27 @@ class Whitelist:
             json.dump(payload, f, ensure_ascii=False, indent=2)
         temp_path.replace(self.path)
 
+    def list_entries(self):
+        if not self.entries:
+            print("[INFO] Whitelist rong.")
+            return
+
+        print("person_id\tdisplay_name")
+        for item in self.entries:
+            print(f"{item['person_id']}\t{item['display_name']}")
+
+    def remove_by_id(self, person_id):
+        person_id = str(person_id)
+        remaining = [
+            item for item in self.entries if item["person_id"] != person_id
+        ]
+        if len(remaining) == len(self.entries):
+            raise ValueError(f"Khong tim thay person_id trong whitelist: {person_id}")
+
+        self.entries = remaining
+        self.save()
+        print(f"[OK] Da xoa {person_id} khoi whitelist.")
+
     def add_from_image(self, image_path, person_id, display_name, engine):
         image = cv2.imread(str(image_path))
         if image is None:

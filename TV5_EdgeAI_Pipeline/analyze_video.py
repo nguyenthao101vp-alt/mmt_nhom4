@@ -50,6 +50,9 @@ def analyze_video(
     last_clip_time = -cooldown_sec
     tv4_payloads = []
     started = time.perf_counter()
+    detection_seconds = 0.0
+    whitelist_matching_seconds = 0.0
+    ffmpeg_seconds = 0.0
 
     with output_csv.open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(
@@ -70,11 +73,15 @@ def analyze_video(
             if frame_index % sample_every == 0:
                 sampled += 1
                 timestamp = frame_index / fps if fps > 0 else 0.0
+                stage_started = time.perf_counter()
                 faces = engine.detect_and_embed(frame)
+                detection_seconds += time.perf_counter() - stage_started
 
                 for face_index, face in enumerate(faces):
                     detected_count += 1
+                    stage_started = time.perf_counter()
                     result = whitelist.match(face["embedding"], threshold)
+                    whitelist_matching_seconds += time.perf_counter() - stage_started
                     saved_clip = ""
 
                     if result["status"] == "not_in_whitelist":
@@ -82,6 +89,7 @@ def analyze_video(
                         if clip_folder and (timestamp - last_clip_time) >= cooldown_sec:
                             clip_name = f"event_{camera_id}_f{frame_index}_t{timestamp:.1f}s.mp4"
                             target_clip = clip_folder / clip_name
+                            stage_started = time.perf_counter()
                             try:
                                 cut_and_compress_clip(
                                     input_path=video_path,
@@ -116,6 +124,8 @@ def analyze_video(
                                 })
                             except FFmpegError as exc:
                                 print(f"[WARN] Loi cat clip tai {timestamp:.2f}s: {exc}")
+                            finally:
+                                ffmpeg_seconds += time.perf_counter() - stage_started
 
                     writer.writerow({
                         "frame": frame_index,
@@ -159,6 +169,21 @@ def analyze_video(
         "\nLuu y: 'not_in_whitelist' chi co nghia la khong khop du lieu dang ky; "
         "khong khang dinh danh tinh hay hanh vi cua nguoi do."
     )
+    return {
+        "timings_seconds": {
+            "total": elapsed,
+            "ai_detection": detection_seconds,
+            "whitelist_matching": whitelist_matching_seconds,
+            "ffmpeg_clip_processing": ffmpeg_seconds,
+        },
+        "counts": {
+            "frames_processed": frame_index,
+            "frames_sampled": sampled,
+            "faces_detected": detected_count,
+            "not_in_whitelist": unknown_count,
+            "clips_created": clips_created,
+        },
+    }
 
 
 def main():
